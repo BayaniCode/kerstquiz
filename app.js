@@ -110,11 +110,12 @@ class Spel {
   kijk() { const nu = Date.now(), on = this.Q.spelers.map(p => p.id).filter(id => nu - (this.gezienOp[id] || 0) < 9000); if (on.join() !== this.online.join()) { this.online = on; return true; } return false; }
   gezien(sp) { if (!sp) return; this.gezienOp[sp] = Date.now(); if (this.kijk()) this.meld(); }
   weg(sp) { this.gezienOp[sp] = 0; if (this.kijk()) this.meld(); }
-  plan(wacht) { const s = this.s; clearTimeout(this.timer);
+  plan(wacht, naUitleg) { const s = this.s; clearTimeout(this.timer);
     while (this.solo && this.t() && this.t().type === "stem") s.i++;
     const t = this.t(); if (!t) { s.fase = "eind"; return this.meld(); }
     if (t.type === "kaart") { s.fase = "kaart"; return this.meld(); }
-    if (t.type === "spel") wacht = Math.max(wacht, 7000);
+    if (t.type === "spel" && !naUitleg) { s.fase = "uitleg"; return this.meld(); }
+    if (t.type === "spel") wacht = 6000;
     s.fase = "vraag"; s.startOp = Date.now() + wacht; s.antw[s.i] = {}; this.timer = setTimeout(() => this.sluit(), wacht + duurVan(t) + (t.type === "spel" ? 3000 : 700)); this.meld(); }
   start() { if (this.s.fase !== "lobby") return; this.s.fase = "intro"; this.meld(); }
   begin() { if (this.s.fase !== "intro") return; this.s.i = 0; this.plan(5000); }
@@ -135,7 +136,7 @@ class Spel {
     else { const max = Math.max(0, ...P.map(p => a[p.id] ? a[p.id].score : 0));
       P.forEach(p => { if (!a[p.id]) a[p.id] = { score: 0 }; const sc = a[p.id].score; a[p.id].punten = sc > 0 && max > 0 ? Math.round(200 + 600 * sc / max) : 0; s.scores[p.id] += a[p.id].punten; s.spel[p.id] += a[p.id].punten; }); }
     s.fase = "uitslag"; this.meld(); }
-  volgende() { const s = this.s; if (s.fase !== "uitslag" && s.fase !== "kaart") return; if (s.i + 1 < this.Q.vragen.length) { s.i++; this.plan(3500); } else { s.fase = "eind"; this.meld(); } }
+  volgende() { const s = this.s; if (s.fase === "uitleg") return this.plan(6000, true); if (s.fase !== "uitslag" && s.fase !== "kaart") return; if (s.i + 1 < this.Q.vragen.length) { s.i++; this.plan(3500); } else { s.fase = "eind"; this.meld(); } }
   opnieuw() { clearTimeout(this.timer); const s = this.s; Object.assign(s, { fase: "lobby", i: -1, startOp: 0, antw: {}, stem: {}, snelst: {} }); this.Q.spelers.forEach(p => { for (const k of ["scores", "reeks", "beste", "goedN", "spel"]) s[k][p.id] = 0; }); this.meld(); }
   badges() {
     const s = this.s, P = this.Q.spelers, V = this.Q.vragen, ids = P.map(p => p.id), uit = {}, stat = {}, D = 20000;
@@ -190,6 +191,7 @@ const introHtml = () => { const I = Q.intro, namen = I.namen || {}; let n = 0; c
   return `<div class="stempel">${esc(I.stempel)}</div><h2>${esc(I.kop)}</h2>${I.regels.map(los).join("")}<div class="pers-grid">${pers}</div>${(I.slot || []).map(los).join("")}`; };
 const introStappen = () => Q.intro.regels.length + Object.keys(Q.intro.persoonlijk || {}).length + (Q.intro.slot || []).length;
 const kaartHtml = (t, i) => `<div class="rkaart">${t.stempel ? `<div class="stempel">${esc(t.stempel)}</div>` : ""}<div class="ricoon">${t.icoon}</div><div class="rnr">Ronde ${rondeNr(i)}</div><h2>${esc(t.titel)}</h2>${t.regels.map((r, n) => `<p style="animation-delay:${.5 + n * 1.1}s">${esc(r)}</p>`).join("")}</div>`;
+const uitlegHtml = t => `<div class="rkaart uitleg"><div class="ricoon">${t.icoon}</div><div class="rnr">Spel</div><h2>${esc(t.titel)}</h2><p class="her" style="animation-delay:.3s">${esc(t.herinnering)}</p><ol>${(t.stappen || [t.uitleg]).map((r, n) => `<li style="animation-delay:${.8 + n * .9}s">${esc(r)}</li>`).join("")}</ol></div>`;
 const rol = (el, doel) => { const s = performance.now(), getal = parseFloat(String(doel).replace(",", ".")); if (isNaN(getal)) { el.textContent = doel; return; }
   const stap = t => { const p = (t - s) / 1300; if (p >= 1) { el.textContent = doel; el.classList.add("vast"); return; } el.textContent = Math.max(0, Math.round(getal + (Math.random() - .5) * getal * (1.2 - p))); requestAnimationFrame(stap); }; requestAnimationFrame(stap); };
 const wachtZin = on => { const mist = Q.spelers.filter(p => !on.includes(p.id)); return mist.length === 1 && mist[0].wachtTekst ? mist[0].wachtTekst : mist.length ? "Wachten op " + mist.map(nm).join(", ") : "Iedereen is binnen. " + Q.spelleider + " start het spel"; };
@@ -200,8 +202,8 @@ let st = null, verschil = 0, laatsteTel = null, laatsteSec = null, spelGestart =
 const hostNu = () => Date.now() + verschil;
 tikken.push(() => {
   if (!st || st.fase !== "vraag") { $("aftel").classList.remove("aan"); return; }
-  const t = Q.vragen[st.i], tot = st.startOp - hostNu();
-  if (tot > 0 && tot <= 5200) { const n = Math.ceil(tot / 1000); $("aftel").classList.add("aan"); if (n !== laatsteTel) { laatsteTel = n; const b = $("aftel-n"); b.textContent = n; b.classList.remove("tik"); void b.offsetWidth; b.classList.add("tik"); $("aftel-t").textContent = t.type === "spel" ? "Klaar voor het spel" : nrVan(st.i) === 1 ? "Daar gaan we" : "Volgende vraag"; klank.tel(n); tril(30); } return; }
+  const t = Q.vragen[st.i], tot = st.startOp - hostNu(), stapMs = t.type === "spel" ? 1500 : 1000;
+  if (tot > 0 && tot <= stapMs * 5 + 200) { const n = Math.ceil(tot / stapMs); $("aftel").classList.add("aan"); if (n !== laatsteTel) { laatsteTel = n; const b = $("aftel-n"); b.textContent = n; b.classList.remove("tik"); void b.offsetWidth; b.classList.add("tik"); $("aftel-t").textContent = t.type === "spel" ? "Klaar voor het spel" : nrVan(st.i) === 1 ? "Daar gaan we" : "Volgende vraag"; klank.tel(n); tril(30); } return; }
   if (laatsteTel !== null || tot > 0) { laatsteTel = null; $("aftel").classList.remove("aan"); } if (tot > 0) return;
   if (t.type === "spel" && !HOST && ik && !spelGestart[st.i]) { spelGestart[st.i] = true; startSpel(t, st.i); }
   const over = Math.max(0, st.duur - (hostNu() - st.startOp)), sec = Math.ceil(over / 1000);
@@ -231,6 +233,7 @@ const opStaat = s => {
   if (s.fase === "lobby") { if (nieuw) { $("blad").classList.remove("aan"); toonScherm("lobby"); mijnKeuze = {}; spelGestart = {}; } tekenLobby(); return; }
   if (s.fase === "intro") { if (nieuw) { $("blad").classList.remove("aan"); toonScherm("intro"); $("i-examen").innerHTML = introHtml(); $("i-wacht").textContent = Q.spelleider + " start zo het examen"; klank.binnen(); } return; }
   if (s.fase === "kaart") { if (nieuw) { $("blad").classList.remove("aan"); toonScherm("kaart"); $("kaart").innerHTML = kaartHtml(Q.vragen[s.i], s.i) + verderKnop("Start de ronde"); bindVerder(); klank.binnen(); } return; }
+  if (s.fase === "uitleg") { if (nieuw) { $("blad").classList.remove("aan"); toonScherm("kaart"); $("kaart").innerHTML = uitlegHtml(Q.vragen[s.i]) + (spelLos ? verderKnop("Start het spel") : `<div class="wachtvolg punt3" style="color:var(--goud2)">Lees de uitleg. ${esc(Q.spelleider)} start het spel</div>`); bindVerder(); klank.binnen(); } return; }
   if (s.fase === "vraag") { if (nieuw) tekenVraag(); werkVraagBij(); return; }
   if (s.fase === "uitslag") { if (nieuw) { if (eerste) tekenVraag(); tekenUitslag(); } return; }
   if (s.fase === "eind" && nieuw) tekenEind();
@@ -319,8 +322,8 @@ const startSpel = (q, i) => {
 };
 
 /* ---------- verbinding van de telefoon naar de laptop: doorgeefdienst plus directe verbinding als reserve ---------- */
-let peer, conn, relais, bezig = false, laatsteBericht = 0, laatsteNu = 0, bewaker;
-const opBericht = d => { if (!d || d.t !== "staat" || spelLos || !ik) return; if (d.nu < laatsteNu) return; laatsteNu = d.nu; laatsteBericht = Date.now(); opStaat(d); };
+let peer, conn, relais, bezig = false, laatsteBericht = 0, laatsteNu = 0, hostSinds = 0, bewaker;
+const opBericht = d => { if (!d || d.t !== "staat" || spelLos || !ik) return; if ((d.sinds || 0) < hostSinds) return; if ((d.sinds || 0) > hostSinds) { hostSinds = d.sinds; laatsteNu = 0; } if (d.nu < laatsteNu) return; laatsteNu = d.nu; laatsteBericht = Date.now(); opStaat(d); };
 const sluitVerbinding = () => { clearInterval(bewaker); try { peer && peer.destroy(); } catch (e) {} peer = conn = null; if (relais) { relais.sluit(); relais = null; } if (spelLos) { clearInterval(spelLos.hart); clearTimeout(spelLos.timer); spelLos = null; } stuur = () => {}; };
 const opnieuwP2P = () => { if (bezig || spelLos || !ik || !P2P) return; bezig = true; try { peer && peer.destroy(); } catch (e) {} setTimeout(() => { bezig = false; if (ik && !spelLos) maakP2P(); }, 4000); };
 const maakP2P = () => { if (!P2P || typeof Peer === "undefined") return;
@@ -337,10 +340,12 @@ $("b-los").onclick = () => { sluitVerbinding(); $("status").classList.remove("aa
 /* ---------- spelleider op de laptop ---------- */
 let spel, hSleutel = "", hOnline = "";
 const beginHost = () => {
-  const conns = new Map(); let hRelais = null;
+  const conns = new Map(), HID = Math.random().toString(36).slice(2), SINDS = Date.now(); let hRelais = null, gestopt = false;
+  const overgenomen = () => { if (gestopt) return; gestopt = true; clearInterval(spel.hart); clearTimeout(spel.timer); spel.zend = () => {}; hRelais.sluit(); luister.sluit(); $("host").innerHTML = `<div class="h-intro"><div class="rkaart"><div class="ricoon">📺</div><h2>Deze spelleider is gestopt</h2><p style="animation-delay:0s">De quiz is op een ander scherm als spelleider geopend. Dat scherm heeft het overgenomen.</p><p style="animation-delay:.2s">Sluit dit tabblad, of ververs de pagina om het hier weer over te nemen.</p></div></div>`; };
+  const luister = new Relais(onderwerp("h"), d => { if (d && d.hid && d.hid !== HID && d.sinds > SINDS) overgenomen(); });
   const ontvang = (sp, d) => { if (!d || !Q.spelers.some(x => x.id === sp)) return; spel.gezien(sp); if (d.t === "antwoord") spel.antwoord(sp, d.i, d.keuze); };
   hRelais = new Relais(onderwerp("s"), d => ontvang(d && d.sp, d), () => spel && hRelais.stuur(onderwerp("h"), spel.staat(), true));
-  spel = new Spel(Q, s => { for (const c of conns.values()) if (c.open) { try { c.send(s); } catch (e) {} } if (hRelais) hRelais.stuur(onderwerp("h"), s, true); verschil = 0; st = s; tekenHost(s); }, "kq-spel");
+  spel = new Spel(Q, s => { if (gestopt) return; s.hid = HID; s.sinds = SINDS; for (const c of conns.values()) if (c.open) { try { c.send(s); } catch (e) {} } if (hRelais) hRelais.stuur(onderwerp("h"), s, true); verschil = 0; st = s; tekenHost(s); }, "kq-spel");
   const open = () => { if (!P2P || typeof Peer === "undefined") return; const p = new Peer(hostId, { debug: 0 });
     p.on("connection", c => { c.on("data", d => { if (!d) return; if (d.t === "hallo" && Q.spelers.some(x => x.id === d.sp)) { const oud = conns.get(d.sp); if (oud && oud !== c) { try { oud.close(); } catch (e) {} } c.sp = d.sp; conns.set(d.sp, c); spel.gezien(d.sp); c.send(spel.staat()); } else ontvang(c.sp || d.sp, d); });
       c.on("close", () => { if (conns.get(c.sp) === c) conns.delete(c.sp); }); });
@@ -363,6 +368,7 @@ const tekenHost = s => {
   if (s.fase === "intro") { if (nieuw) { klank.binnen(); H.innerHTML = `${hKop({ i: -1 })}<div class="h-intro"><div class="examen">${introHtml()}</div></div><div class="h-knoppen" style="justify-content:center"><button class="knop" id="h-begin">${esc(Q.intro.knop)}</button><span class="klein">of druk op de spatiebalk</span></div>`; $("h-begin").onclick = () => spel.begin(); } return; }
   const q = Q.vragen[s.i];
   if (s.fase === "kaart") { if (nieuw) { klank.binnen(); confetti(60, .5, .3); H.innerHTML = `${hKop({ i: s.i, kaal: true })}<div class="h-intro">${kaartHtml(q, s.i)}</div><div class="h-knoppen" style="justify-content:center"><button class="knop" id="h-verder">Start de ronde</button><span class="klein">of druk op de spatiebalk</span></div>`; $("h-verder").onclick = () => spel.volgende(); } return; }
+  if (s.fase === "uitleg") { if (nieuw) { klank.binnen(); H.innerHTML = `${hKop({ i: s.i, kaal: true })}<div class="h-intro">${uitlegHtml(q)}</div><div class="h-knoppen" style="justify-content:center"><button class="knop" id="h-verder">Iedereen snapt het: start het spel</button><span class="klein">of druk op de spatiebalk</span></div>`; $("h-verder").onclick = () => spel.volgende(); } return; }
   if (s.fase === "vraag") { const over = q.type === "keuze" ? q.over || [] : [];
     if (nieuw) { laatsteSec = null; const label = over.length ? `<span class="label">Over ${esc(Q.spelers.filter(p => over.includes(p.id)).map(nm).join(" en "))}: niet voorzeggen</span>` : q.type === "stem" ? '<span class="label groen">Stemronde: geen goed antwoord</span>' : q.dubbel ? '<span class="label goud">Dubbele punten</span>' : "";
       H.innerHTML = q.type === "spel"
