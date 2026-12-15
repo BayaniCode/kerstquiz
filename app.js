@@ -2,6 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const nm = p => p.bijnaam ? p.bijnaam + " (" + p.naam + ")" : p.naam;   // bijnaam eerst, echte naam tussen haakjes
 const HOST = new URLSearchParams(location.search).has("host");
 const SYM = ["⭐", "🎄", "🔔", "❄️"];
 const bewaar = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
@@ -57,12 +58,36 @@ $("stippen").innerHTML = "<i></i>".repeat(LEN); $("code-tekst").textContent = "T
 const stippen = () => [...$("stippen").children].forEach((s, n) => s.classList.toggle("vol", n < invoer.length));
 const probeer = async code => {
   $("code-tekst").textContent = "Even geduld, het slot gaat open";
-  try { const r = await ontsleutel(code); Q = r.Q; hostId = r.kamer; bewaar.set("kq-code", code); klank.goed(); begin(); }
+  try { const r = await ontsleutel(code); Q = r.Q; hostId = Q._kamer ? "zkq-" + Q._kamer : r.kamer; if (Q._sleutel) msgKey = await crypto.subtle.importKey("raw", b64(Q._sleutel), "AES-GCM", false, ["encrypt", "decrypt"]); bewaar.set("kq-code", code); klank.goed(); begin(); }
   catch (e) { klank.fout(); tril(160); $("stippen").classList.add("mis"); $("code-tekst").textContent = "Die code klopt niet. Probeer het nog een keer."; setTimeout(() => { $("stippen").classList.remove("mis"); invoer = ""; stippen(); }, 500); bewaar.set("kq-code", null); }
 };
 ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"].forEach(t => { const b = document.createElement("button"); b.textContent = t; if (!t) b.className = "leeg";
   b.onclick = () => { if (t === "⌫") invoer = invoer.slice(0, -1); else if (invoer.length < LEN) invoer += t; klank.tik(); stippen(); if (invoer.length === LEN) probeer(invoer); }; $("toetsen").appendChild(b); });
 addEventListener("keydown", e => { if (Q) return; if (/^\d$/.test(e.key) && invoer.length < LEN) { invoer += e.key; stippen(); if (invoer.length === LEN) probeer(invoer); } else if (e.key === "Backspace") { invoer = invoer.slice(0, -1); stippen(); } });
+
+/* ---------- doorgeefdienst (MQTT over websocket): werkt op elk netwerk, berichten zijn versleuteld ---------- */
+const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"], P2P = !new URLSearchParams(location.search).has("zonderp2p");
+let msgKey = null; const utf = new TextEncoder(), ftu = new TextDecoder();
+const versleutel = async obj => { const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, msgKey, utf.encode(JSON.stringify(obj)))), u = new Uint8Array(12 + c.length); u.set(iv); u.set(c, 12); return u; };
+const ontcijfer = async u => JSON.parse(ftu.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: u.slice(0, 12) }, msgKey, u.slice(12))));
+const lenv = n => { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 128; o.push(b); } while (n > 0); return o; };
+const mstr = t => { const b = utf.encode(t); return [b.length >> 8, b.length & 255, ...b]; };
+class Relais {
+  constructor(luister, opBericht, opKlaar) { this.luister = luister; this.op = opBericht; this.opKlaar = opKlaar || (() => {}); this.ws = []; this.dicht = false; BROKERS.forEach((u, k) => this.open(u, k)); }
+  open(url, k) { if (this.dicht || !msgKey) return; let ws; try { ws = new WebSocket(url, "mqtt"); } catch (e) { setTimeout(() => this.open(url, k), 3000); return; }
+    ws.binaryType = "arraybuffer"; this.ws[k] = ws; let buf = new Uint8Array(0), ping;
+    ws.onopen = () => { const vh = [...mstr("MQTT"), 4, 2, 0, 30], pl = mstr("kq" + Math.random().toString(36).slice(2, 12)); ws.send(new Uint8Array([0x10, ...lenv(vh.length + pl.length), ...vh, ...pl])); };
+    ws.onmessage = e => { const nw = new Uint8Array(e.data), samen = new Uint8Array(buf.length + nw.length); samen.set(buf); samen.set(nw, buf.length); buf = samen;
+      for (;;) { if (buf.length < 2) return; let len = 0, mul = 1, i = 1, b; do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * mul; mul *= 128; } while (b & 128); if (buf.length < i + len) return;
+        const type = buf[0] >> 4, qos = (buf[0] >> 1) & 3, pk = buf.slice(i, i + len); buf = buf.slice(i + len);
+        if (type === 2 && pk[1] === 0) { const t = mstr(this.luister); ws.send(new Uint8Array([0x82, ...lenv(2 + t.length + 1), 0, 1, ...t, 0])); ws.klaar = true; ping = setInterval(() => { try { ws.send(new Uint8Array([0xC0, 0])); } catch (x) {} }, 20000); this.opKlaar(); }
+        else if (type === 3) { const tl = (pk[0] << 8) | pk[1], data = pk.slice(2 + tl + (qos ? 2 : 0)); if (data.length > 12) ontcijfer(data).then(d => this.op(d)).catch(() => {}); } } };
+    ws.onclose = () => { clearInterval(ping); if (!this.dicht) setTimeout(() => this.open(url, k), 2000); }; ws.onerror = () => { try { ws.close(); } catch (x) {} }; }
+  stuur(topic, obj, bewaar) { if (!msgKey) return; versleutel(obj).then(u => { const t = mstr(topic), pkt = new Uint8Array([0x30 | (bewaar ? 1 : 0), ...lenv(t.length + u.length), ...t, ...u]); this.ws.forEach(w => { if (w && w.readyState === 1 && w.klaar) { try { w.send(pkt); } catch (x) {} } }); }).catch(() => {}); }
+  open_() { return this.ws.some(w => w && w.readyState === 1 && w.klaar); }
+  sluit() { this.dicht = true; this.ws.forEach(w => { try { w && w.close(); } catch (x) {} }); }
+}
+const onderwerp = wie => "zkq/" + hostId + "/" + wie;
 
 /* ---------- het spel: draait op de laptop, of op de telefoon bij los spelen ---------- */
 class Spel {
@@ -130,7 +155,7 @@ class Spel {
     beste("🇯🇵🇰🇷 Japan-Korea-expert", id => stat[id].jk, true, 1);
     beste("🎮 Gamekampioen", id => s.spel[id], true, 1);
     P.forEach(x => { const qs = V.map((q, i) => [q, i]).filter(([q]) => q.type === "keuze" && (q.over || []).includes(x.id)); if (!qs.length) return;
-      beste("💛 Kent " + x.naam + " het best", id => id === x.id ? null : qs.filter(([q, i]) => s.antw[i] && s.antw[i][id] && s.antw[i][id].goed).length, true, 1); });
+      beste("💛 Kent " + nm(x) + " het best", id => id === x.id ? null : qs.filter(([q, i]) => s.antw[i] && s.antw[i][id] && s.antw[i][id].goed).length, true, 1); });
     beste("⚡ Snelste vinger", id => s.snelst[id], false);
     beste("🔥 Op dreef", id => s.beste[id], true, 2);
     beste("🎯 Scherpschutter", id => s.goedN[id], true, 1);
@@ -151,7 +176,7 @@ class Spel {
 const rangorde = scores => Q.spelers.map(p => ({ p, sc: scores[p.id] || 0 })).sort((a, b) => b.sc - a.sc);
 const bolHtml = (p, extra = "") => `<div class="bol ${extra}" style="--k:${p.kleur}">${EMB(p.embleem)}</div>`;
 const miniHtml = p => `<span class="mini" style="--k:${p.kleur}">${EMB(p.embleem)}</span>`;
-const chipHtml = (p, aan) => `<div class="chip ${aan ? "aan" : ""}">${bolHtml(p)}${esc(p.naam)}</div>`;
+const chipHtml = (p, aan) => `<div class="chip ${aan ? "aan" : ""}">${bolHtml(p)}${esc(nm(p))}</div>`;
 const optiesHtml = (q, klasse = "") => `<div class="opties ${klasse}">${q.opties.map((o, n) => `<button class="optie" data-n="${n}"><em>${SYM[n]}</em><span>${esc(o)}</span><span class="wie"></span></button>`).join("")}</div>`;
 const stemHtml = (klasse = "") => `<div class="stemgrid ${klasse}">${stemOpties(Q).map((p, n) => `<button class="stemknop" data-n="${n}" style="--k:${p.kleur}">${bolHtml(p)}<b>${esc(p.bijnaam || p.naam)}</b>${p.bijnaam ? `<small class="echt">(${esc(p.naam)})</small>` : ""}<span class="tel"></span><span class="wie"></span></button>`).join("")}</div>`;
 const klokHtml = r => { const C = (2 * Math.PI * r).toFixed(1), m = r + 4; return `<div class="klok" id="klok"><svg width="100%" height="100%" viewBox="0 0 ${m * 2} ${m * 2}"><circle class="spoor" cx="${m}" cy="${m}" r="${r}"/><circle class="tijd" id="k-tijd" cx="${m}" cy="${m}" r="${r}" stroke-dasharray="${C}" data-c="${C}" stroke-dashoffset="0"/></svg><b id="k-n"></b></div>`; };
@@ -167,7 +192,7 @@ const introStappen = () => Q.intro.regels.length + Object.keys(Q.intro.persoonli
 const kaartHtml = (t, i) => `<div class="rkaart">${t.stempel ? `<div class="stempel">${esc(t.stempel)}</div>` : ""}<div class="ricoon">${t.icoon}</div><div class="rnr">Ronde ${rondeNr(i)}</div><h2>${esc(t.titel)}</h2>${t.regels.map((r, n) => `<p style="animation-delay:${.5 + n * 1.1}s">${esc(r)}</p>`).join("")}</div>`;
 const rol = (el, doel) => { const s = performance.now(), getal = parseFloat(String(doel).replace(",", ".")); if (isNaN(getal)) { el.textContent = doel; return; }
   const stap = t => { const p = (t - s) / 1300; if (p >= 1) { el.textContent = doel; el.classList.add("vast"); return; } el.textContent = Math.max(0, Math.round(getal + (Math.random() - .5) * getal * (1.2 - p))); requestAnimationFrame(stap); }; requestAnimationFrame(stap); };
-const wachtZin = on => { const mist = Q.spelers.filter(p => !on.includes(p.id)); return mist.length === 1 && mist[0].wachtTekst ? mist[0].wachtTekst : mist.length ? "Wachten op " + mist.map(p => p.naam).join(", ") : "Iedereen is binnen. " + Q.spelleider + " start het spel"; };
+const wachtZin = on => { const mist = Q.spelers.filter(p => !on.includes(p.id)); return mist.length === 1 && mist[0].wachtTekst ? mist[0].wachtTekst : mist.length ? "Wachten op " + mist.map(nm).join(", ") : "Iedereen is binnen. " + Q.spelleider + " start het spel"; };
 const telOp = (el, van, naar, ms) => { const s = performance.now(); if (naar > van) { el.classList.remove("plof"); void el.offsetWidth; el.classList.add("plof"); } const stap = t => { const p = Math.min(1, (t - s) / ms), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(van + (naar - van) * e); if (p < 1) requestAnimationFrame(stap); }; requestAnimationFrame(stap); };
 
 /* ---------- gedeelde klok ---------- */
@@ -193,7 +218,7 @@ const beginSpeler = () => {
   $("spelers").innerHTML = ""; Q.spelers.forEach((p, n) => { const b = document.createElement("button"); b.className = "speler"; b.style.setProperty("--k", p.kleur); b.style.animationDelay = n * .08 + "s"; b.innerHTML = `<div class="bol">${EMB(p.embleem)}</div><span>${esc(p.bijnaam || p.naam)}</span>${p.bijnaam ? `<small>(${esc(p.naam)})</small>` : ""}`; b.onclick = () => { klank.tik(); tril(30); b.classList.add("kies"); setTimeout(() => kies(p.id), 450); }; $("spelers").appendChild(b); });
   const oud = bewaar.get("kq-ik"); if (oud && Q.spelers.some(p => p.id === oud)) kies(oud); else toonScherm("kies");
 };
-const kies = id => { ik = id; bewaar.set("kq-ik", id); const p = mij(); $("l-bol").innerHTML = EMB(p.embleem); $("l-bol").style.setProperty("--k", p.kleur); $("l-naam").innerHTML = esc(p.naam) + `<div class="bijnaam">${esc(p.bijnaam)}</div>`; document.body.classList.add("telefoon"); document.body.style.setProperty("--mijn", p.kleur); $("watermerk").innerHTML = EMB(p.embleem); $("l-groet").textContent = p.groet; sleutelUi = ""; toonScherm("lobby"); tekenLobby(); verbind(); };
+const kies = id => { ik = id; bewaar.set("kq-ik", id); const p = mij(); $("l-bol").innerHTML = EMB(p.embleem); $("l-bol").style.setProperty("--k", p.kleur); $("l-naam").innerHTML = esc(p.bijnaam || p.naam) + (p.bijnaam ? `<div class="bijnaam">(${esc(p.naam)})</div>` : ""); document.body.classList.add("telefoon"); document.body.style.setProperty("--mijn", p.kleur); $("watermerk").innerHTML = EMB(p.embleem); $("l-groet").textContent = p.groet; sleutelUi = ""; toonScherm("lobby"); tekenLobby(); verbind(); };
 $("b-anders").onclick = () => { bewaar.set("kq-ik", null); ik = null; document.body.classList.remove("telefoon"); $("watermerk").innerHTML = ""; sluitVerbinding(); st = null; toonScherm("kies"); };
 const tekenLobby = () => { const on = st ? st.online : []; $("l-rij").innerHTML = Q.spelers.map(p => chipHtml(p, on.includes(p.id))).join(""); $("l-tekst").textContent = !st ? "Verbinden met het spel" : wachtZin(on); };
 const verderKnop = tekst => spelLos ? `<button class="knop" id="b-verder">${tekst}</button>` : `<div class="wachtvolg punt3">${esc(Q.spelleider)} gaat zo verder</div>`;
@@ -221,20 +246,20 @@ const tekenVraag = () => {
   knoppen.forEach(b => b.onclick = () => { if (mijnKeuze[st.i] != null) return; const n = +b.dataset.n; mijnKeuze[st.i] = n; klank.tik(); tril(25); b.classList.add("mijn"); $("s-onder").firstChild.classList.add("dicht"); stuur({ t: "antwoord", i: st.i, keuze: n }); werkVraagBij(); });
   if (mijnKeuze[st.i] != null) { $("s-onder").firstChild.classList.add("dicht"); knoppen[mijnKeuze[st.i]].classList.add("mijn"); }
 };
-const werkVraagBij = () => { const q = Q.vragen[st.i]; if (q.type === "spel") return; const zelf = id => !spelLos && isOver(q, id), wacht = Q.spelers.filter(p => st.online.includes(p.id) && !zelf(p.id) && !st.binnen.includes(p.id)).map(p => p.naam);
+const werkVraagBij = () => { const q = Q.vragen[st.i]; if (q.type === "spel") return; const zelf = id => !spelLos && isOver(q, id), wacht = Q.spelers.filter(p => st.online.includes(p.id) && !zelf(p.id) && !st.binnen.includes(p.id)).map(nm);
   const w = $("s-wie"); if (w) w.innerHTML = Q.spelers.filter(p => !zelf(p.id)).map(p => chipHtml(p, st.binnen.includes(p.id))).join("");
   const m = $("s-melding"); if (zelf(ik)) m.textContent = ""; else if (mijnKeuze[st.i] != null) { m.classList.remove("haast"); m.textContent = wacht.length ? "Antwoord vast. Wachten op " + wacht.join(", ") : "Antwoord vast"; } };
-const standHtml = () => `<div class="stand">${rangorde(st.scores).map((r, n) => `<div class="${r.p.id === ik ? "ik" : ""}"><span class="pl">${n + 1}</span>${miniHtml(r.p)} ${esc(r.p.naam)}<span class="sc">${r.sc}</span></div>`).join("")}</div>`;
+const standHtml = () => `<div class="stand">${rangorde(st.scores).map((r, n) => `<div class="${r.p.id === ik ? "ik" : ""}"><span class="pl">${n + 1}</span>${miniHtml(r.p)} ${esc(nm(r.p))}<span class="sc">${r.sc}</span></div>`).join("")}</div>`;
 const tekenUitslag = () => {
   const q = Q.vragen[st.i], u = st.uitslag, m = u.per[ik] || { keuze: -1, punten: 0, goed: false }; $("s-melding").textContent = ""; $("s-melding").classList.remove("haast");
   let kop, klasse, midden = "";
   if (q.type === "spel") { const rij = Q.spelers.map(p => ({ p, sc: (u.per[p.id] || {}).score || 0 })).sort((a, b) => b.sc - a.sc), plek = rij.findIndex(r => r.p.id === ik);
     kop = plek === 0 && m.score > 0 ? "Jij wint het spel" : "Jouw score: " + (m.score || 0); klasse = plek === 0 && m.score > 0 ? "ok" : "zelf"; if (klasse === "ok") { klank.goed(); confetti(110); } else klank.binnen();
-    midden = `<p>${esc(q.herinnering)}</p><div class="stand">${rij.map((r, n) => `<div class="${r.p.id === ik ? "ik" : ""}"><span class="pl">${n + 1}</span>${miniHtml(r.p)} ${esc(r.p.naam)}<span class="sc">${r.sc} ${q.icoon}</span></div>`).join("")}</div>`; }
-  else if (q.type === "stem") { const O = stemOpties(Q), S = u.stem || { tel: [], top: [] }, namen = S.top.map(k => O[k].naam);
+    midden = `<p>${esc(q.herinnering)}</p><div class="stand">${rij.map((r, n) => `<div class="${r.p.id === ik ? "ik" : ""}"><span class="pl">${n + 1}</span>${miniHtml(r.p)} ${esc(nm(r.p))}<span class="sc">${r.sc} ${q.icoon}</span></div>`).join("")}</div>`; }
+  else if (q.type === "stem") { const O = stemOpties(Q), S = u.stem || { tel: [], top: [] }, namen = S.top.map(k => nm(O[k]));
     kop = !namen.length ? "Niemand stemde" : m.keuze < 0 ? kies1(Q.teksten.telaat) : m.goed ? "Je stemde met de familie mee" : "Jij ziet het anders"; klasse = m.goed ? "ok" : m.keuze < 0 ? "nee" : "zelf"; if (m.goed) { klank.goed(); confetti(70); } else klank.binnen();
     const knoppen = $("s-onder").querySelectorAll(".stemknop"); if (knoppen.length) { $("s-onder").firstChild.classList.add("dicht"); S.top.forEach(k => knoppen[k] && knoppen[k].classList.add("goed")); }
-    midden = `<p>${namen.length ? "De meeste stemmen: <b>" + esc(namen.join(" en ")) + "</b>." : ""}</p><div class="stand">${O.map((p, k) => ({ p, n: S.tel[k] || 0 })).filter(x => x.n).sort((a, b) => b.n - a.n).map(x => `<div>${miniHtml(x.p)} ${esc(x.p.naam)}<span class="sc">${"🗳️".repeat(x.n)}</span></div>`).join("")}</div>`; }
+    midden = `<p>${namen.length ? "De meeste stemmen: <b>" + esc(namen.join(" en ")) + "</b>." : ""}</p><div class="stand">${O.map((p, k) => ({ p, n: S.tel[k] || 0 })).filter(x => x.n).sort((a, b) => b.n - a.n).map(x => `<div>${miniHtml(x.p)} ${esc(nm(x.p))}<span class="sc">${"🗳️".repeat(x.n)}</span></div>`).join("")}</div>`; }
   else { const knoppen = $("s-onder").querySelectorAll(".optie"); if (knoppen.length) { $("s-onder").firstChild.classList.add("dicht"); knoppen[u.goed].classList.add("goed"); if (!m.goed && m.keuze >= 0) knoppen[m.keuze].classList.add("fout"); }
     const wisten = Q.spelers.filter(p => u.per[p.id] && u.per[p.id].goed).length, mee = Q.spelers.filter(p => u.per[p.id] && !u.per[p.id].zelf).length;
     if (m.zelf) { kop = wisten ? wisten + " van de " + mee + " wisten het" : "Niemand wist het"; klasse = "zelf"; klank.binnen(); }
@@ -292,29 +317,32 @@ const startSpel = (q, i) => {
   }
 };
 
-/* ---------- verbinding van de telefoon naar de laptop ---------- */
-let peer, conn, bezig = false, laatsteBericht = 0, pogingen = 0, bewaker;
-const sluitVerbinding = () => { clearInterval(bewaker); try { peer && peer.destroy(); } catch (e) {} peer = conn = null; if (spelLos) { clearInterval(spelLos.hart); clearTimeout(spelLos.timer); spelLos = null; } stuur = () => {}; };
-const opnieuwVerbinden = () => { if (bezig || spelLos || !ik) return; bezig = true; pogingen++; $("status").classList.add("aan"); if (pogingen >= 5 && (!st || st.fase === "lobby")) $("b-los").hidden = false; try { peer && peer.destroy(); } catch (e) {} setTimeout(() => { bezig = false; if (ik && !spelLos) maakVerbinding(); }, 2000); };
-const maakVerbinding = () => {
+/* ---------- verbinding van de telefoon naar de laptop: doorgeefdienst plus directe verbinding als reserve ---------- */
+let peer, conn, relais, bezig = false, laatsteBericht = 0, laatsteNu = 0, bewaker;
+const opBericht = d => { if (!d || d.t !== "staat" || spelLos || !ik) return; if (d.nu < laatsteNu) return; laatsteNu = d.nu; laatsteBericht = Date.now(); opStaat(d); };
+const sluitVerbinding = () => { clearInterval(bewaker); try { peer && peer.destroy(); } catch (e) {} peer = conn = null; if (relais) { relais.sluit(); relais = null; } if (spelLos) { clearInterval(spelLos.hart); clearTimeout(spelLos.timer); spelLos = null; } stuur = () => {}; };
+const opnieuwP2P = () => { if (bezig || spelLos || !ik || !P2P) return; bezig = true; try { peer && peer.destroy(); } catch (e) {} setTimeout(() => { bezig = false; if (ik && !spelLos) maakP2P(); }, 4000); };
+const maakP2P = () => { if (!P2P || typeof Peer === "undefined") return;
   peer = new Peer(undefined, { debug: 0 });
-  peer.on("open", () => { conn = peer.connect(hostId, { reliable: true, serialization: "json" });
-    conn.on("open", () => { pogingen = 0; conn.send({ t: "hallo", sp: ik }); stuur = m => { try { conn.send(m); } catch (e) {} }; });
-    conn.on("data", d => { if (d && d.t === "staat") { laatsteBericht = Date.now(); opStaat(d); } }); conn.on("close", opnieuwVerbinden); conn.on("error", opnieuwVerbinden); });
-  peer.on("error", opnieuwVerbinden); peer.on("disconnected", opnieuwVerbinden);
-};
-const verbind = () => { sluitVerbinding(); pogingen = 0; laatsteBericht = Date.now(); maakVerbinding(); bewaker = setInterval(() => { if (spelLos) return; stuur({ t: "ping" }); if (Date.now() - laatsteBericht > 9000) { laatsteBericht = Date.now(); opnieuwVerbinden(); } }, 3000); };
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && ik && !spelLos && !HOST && Date.now() - laatsteBericht > 5000) opnieuwVerbinden(); });
+  peer.on("open", () => { conn = peer.connect(hostId, { reliable: true, serialization: "json" }); conn.on("open", () => conn.send({ t: "hallo", sp: ik })); conn.on("data", opBericht); conn.on("close", opnieuwP2P); conn.on("error", opnieuwP2P); });
+  peer.on("error", opnieuwP2P); peer.on("disconnected", opnieuwP2P); };
+const verbind = () => { sluitVerbinding(); laatsteBericht = Date.now(); laatsteNu = 0;
+  stuur = m => { const b = Object.assign({ sp: ik }, m); if (conn && conn.open) { try { conn.send(b); } catch (e) {} } if (relais) relais.stuur(onderwerp("s"), b); };
+  relais = new Relais(onderwerp("h"), opBericht, () => stuur({ t: "ping" })); maakP2P();
+  bewaker = setInterval(() => { if (spelLos) return; stuur({ t: "ping" }); const stil = Date.now() - laatsteBericht; $("status").classList.toggle("aan", stil > 6500); if (stil > 15000 && (!st || st.fase === "lobby")) $("b-los").hidden = false; }, 3000); };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && ik && !spelLos && !HOST) stuur({ t: "ping" }); });
 $("b-los").onclick = () => { sluitVerbinding(); $("status").classList.remove("aan"); $("b-los").hidden = true; spelLos = new Spel(Q, s => opStaat(s), null, true); spelLos.gezienOp[ik] = Date.now() + 9e9; spelLos.kijk(); stuur = m => { if (m.t === "antwoord") spelLos.antwoord(ik, m.i, m.keuze); }; spelLos.start(); $("i-wacht").textContent = "Het examen begint zo"; setTimeout(() => spelLos && spelLos.begin(), 1000 + introStappen() * 1400 + 2500); };
 
 /* ---------- spelleider op de laptop ---------- */
 let spel, hSleutel = "", hOnline = "";
 const beginHost = () => {
-  const conns = new Map();
-  spel = new Spel(Q, s => { for (const c of conns.values()) if (c.open) { try { c.send(s); } catch (e) {} } verschil = 0; st = s; tekenHost(s); }, "kq-spel");
-  const open = () => { const p = new Peer(hostId, { debug: 0 });
-    p.on("connection", c => { c.on("data", d => { if (!d) return; if (d.t === "hallo" && Q.spelers.some(x => x.id === d.sp)) { const oud = conns.get(d.sp); if (oud && oud !== c) { try { oud.close(); } catch (e) {} } c.sp = d.sp; conns.set(d.sp, c); spel.gezien(d.sp); c.send(spel.staat()); } else if (d.t === "ping") spel.gezien(c.sp); else if (d.t === "antwoord") { spel.gezien(c.sp); spel.antwoord(c.sp, d.i, d.keuze); } });
-      c.on("close", () => { if (conns.get(c.sp) === c) { conns.delete(c.sp); spel.weg(c.sp); } }); });
+  const conns = new Map(); let hRelais = null;
+  const ontvang = (sp, d) => { if (!d || !Q.spelers.some(x => x.id === sp)) return; spel.gezien(sp); if (d.t === "antwoord") spel.antwoord(sp, d.i, d.keuze); };
+  hRelais = new Relais(onderwerp("s"), d => ontvang(d && d.sp, d), () => spel && hRelais.stuur(onderwerp("h"), spel.staat(), true));
+  spel = new Spel(Q, s => { for (const c of conns.values()) if (c.open) { try { c.send(s); } catch (e) {} } if (hRelais) hRelais.stuur(onderwerp("h"), s, true); verschil = 0; st = s; tekenHost(s); }, "kq-spel");
+  const open = () => { if (!P2P || typeof Peer === "undefined") return; const p = new Peer(hostId, { debug: 0 });
+    p.on("connection", c => { c.on("data", d => { if (!d) return; if (d.t === "hallo" && Q.spelers.some(x => x.id === d.sp)) { const oud = conns.get(d.sp); if (oud && oud !== c) { try { oud.close(); } catch (e) {} } c.sp = d.sp; conns.set(d.sp, c); spel.gezien(d.sp); c.send(spel.staat()); } else ontvang(c.sp || d.sp, d); });
+      c.on("close", () => { if (conns.get(c.sp) === c) conns.delete(c.sp); }); });
     p.on("disconnected", () => { try { p.reconnect(); } catch (e) {} });
     p.on("error", e => { if (["unavailable-id", "network", "server-error", "socket-error"].includes(e.type)) { try { p.destroy(); } catch (x) {} setTimeout(open, 2500); } }); };
   open(); tekenHost(spel.staat());
@@ -323,7 +351,7 @@ const beginHost = () => {
 const spelersUrl = () => location.origin + location.pathname + (ALLEEN ? "?alleen=" + encodeURIComponent(ALLEEN) : "");
 const qrSvg = tekst => { const q = qrcode(0, "M"); q.addData(tekst); q.make(); return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }); };
 const hKop = s => `<div class="h-kop"><h1>⭐ ${esc(Q.titel)}</h1>${s.i < 0 || s.kaal ? `<div class="qm">quizmaster ${miniHtml(Q.host)} ${esc(Q.host.bijnaam)}</div>` : `<div class="voortgang"><i style="width:${((nrVan(s.i) - (s.fase === "vraag" ? 1 : 0)) / aantalVragen() * 100)}%"></i></div><span class="nr">${nrVan(s.i)} van ${aantalVragen()}</span>`}</div>`;
-const hStand = (s, per) => `<div class="h-stand">${rangorde(s.scores).map(r => `<div>${bolHtml(r.p)}${esc(r.p.naam)}<span class="sc">${r.sc}</span><span class="plus">${per[r.p.id] && per[r.p.id].punten ? "+" + per[r.p.id].punten : ""}</span></div>`).join("")}</div>`;
+const hStand = (s, per) => `<div class="h-stand">${rangorde(s.scores).map(r => `<div>${bolHtml(r.p)}${esc(nm(r.p))}<span class="sc">${r.sc}</span><span class="plus">${per[r.p.id] && per[r.p.id].punten ? "+" + per[r.p.id].punten : ""}</span></div>`).join("")}</div>`;
 const hVerder = s => `<div class="h-knoppen"><button class="knop" id="h-verder">${s.i + 1 < Q.vragen.length ? "Verder" : "Naar het podium"}</button><span class="klein">of druk op de spatiebalk</span></div>`;
 const tekenHost = s => {
   const sleutel = s.fase + ":" + s.i, nieuw = sleutel !== hSleutel, H = $("host"); hSleutel = sleutel;
@@ -335,15 +363,15 @@ const tekenHost = s => {
   const q = Q.vragen[s.i];
   if (s.fase === "kaart") { if (nieuw) { klank.binnen(); confetti(60, .5, .3); H.innerHTML = `${hKop({ i: s.i, kaal: true })}<div class="h-intro">${kaartHtml(q, s.i)}</div><div class="h-knoppen" style="justify-content:center"><button class="knop" id="h-verder">Start de ronde</button><span class="klein">of druk op de spatiebalk</span></div>`; $("h-verder").onclick = () => spel.volgende(); } return; }
   if (s.fase === "vraag") { const over = q.type === "keuze" ? q.over || [] : [];
-    if (nieuw) { laatsteSec = null; const label = over.length ? `<span class="label">Over ${esc(Q.spelers.filter(p => over.includes(p.id)).map(p => p.naam).join(" en "))}: niet voorzeggen</span>` : q.type === "stem" ? '<span class="label groen">Stemronde: geen goed antwoord</span>' : q.dubbel ? '<span class="label goud">Dubbele punten</span>' : "";
+    if (nieuw) { laatsteSec = null; const label = over.length ? `<span class="label">Over ${esc(Q.spelers.filter(p => over.includes(p.id)).map(nm).join(" en "))}: niet voorzeggen</span>` : q.type === "stem" ? '<span class="label groen">Stemronde: geen goed antwoord</span>' : q.dubbel ? '<span class="label goud">Dubbele punten</span>' : "";
       H.innerHTML = q.type === "spel"
         ? `${hKop(s)}<div class="h-vraag"><div class="h-kaart h-spel"><div class="ricoon">${q.icoon}</div><div><span class="label">Spel op je telefoon</span><h2 style="padding:0">${esc(q.titel)}</h2><p>${esc(q.uitleg)}</p></div></div><div class="tijdbalk groot"><i id="g-tijd"></i></div><div class="h-spelers" id="h-binnen" style="justify-content:center;margin:0"></div></div>`
         : `${hKop(s)}<div class="h-vraag"><div class="h-kaart">${label}<h2>${esc(q.v)}</h2>${klokHtml(46)}</div>${q.type === "stem" ? stemHtml("h-stem") : optiesHtml(q, "h-opties")}<div class="h-spelers" id="h-binnen" style="justify-content:center;margin:0"></div></div>`; }
     $("h-binnen").innerHTML = Q.spelers.filter(p => !over.includes(p.id)).map(p => chipHtml(p, s.binnen.includes(p.id))).join(""); return; }
   if (s.fase === "uitslag" && nieuw) { const u = s.uitslag; klank.goed(); confetti(70, .5, .3); let boven, links;
     if (q.type === "spel") { const rij = Q.spelers.map(p => ({ p, sc: (u.per[p.id] || {}).score || 0 })).sort((a, b) => b.sc - a.sc), max = Math.max(1, rij[0].sc);
-      boven = `<div class="h-kaart"><h2 style="padding:0">${q.icoon} ${esc(q.titel)}</h2></div><div class="balkjes">${rij.map((r, n) => `<div>${bolHtml(r.p)}<b>${esc(r.p.naam)}</b><div class="bk"><i style="width:${r.sc / max * 100}%;--k:${r.p.kleur};animation-delay:${n * .15}s"></i></div><span>${r.sc}</span></div>`).join("")}</div>`; links = `<span>${esc(q.herinnering)}</span>`; }
-    else if (q.type === "stem") { const O = stemOpties(Q), S = u.stem || { tel: [], top: [] }; boven = `<div class="h-kaart"><h2 style="padding:0">${esc(q.v)}</h2></div>${stemHtml("h-stem dicht")}`; links = `<span>${S.top.length ? "De familie heeft gesproken: <b>" + esc(S.top.map(k => O[k].naam).join(" en ")) + "</b>." : "Niemand stemde."}</span>`; }
+      boven = `<div class="h-kaart"><h2 style="padding:0">${q.icoon} ${esc(q.titel)}</h2></div><div class="balkjes">${rij.map((r, n) => `<div>${bolHtml(r.p)}<b>${esc(nm(r.p))}</b><div class="bk"><i style="width:${r.sc / max * 100}%;--k:${r.p.kleur};animation-delay:${n * .15}s"></i></div><span>${r.sc}</span></div>`).join("")}</div>`; links = `<span>${esc(q.herinnering)}</span>`; }
+    else if (q.type === "stem") { const O = stemOpties(Q), S = u.stem || { tel: [], top: [] }; boven = `<div class="h-kaart"><h2 style="padding:0">${esc(q.v)}</h2></div>${stemHtml("h-stem dicht")}`; links = `<span>${S.top.length ? "De familie heeft gesproken: <b>" + esc(S.top.map(k => nm(O[k])).join(" en ")) + "</b>." : "Niemand stemde."}</span>`; }
     else { boven = `<div class="h-kaart"><h2 style="padding:0">${esc(q.v)}</h2></div>${optiesHtml(q, "h-opties dicht")}`; links = `${q.soort === "getal" ? '<div class="getalrol" id="h-rol"></div>' : ""}${q.foto ? `<img src="${esc(q.foto)}" alt="" onerror="this.remove()">` : ""}<span>${q.strik ? "<b>" + esc(Q.teksten.strik) + "</b> " : ""}${esc(q.weetje)}</span>`; }
     H.innerHTML = `${hKop(s)}<div class="h-vraag compact">${boven}<div class="h-onder"><div class="h-weetje">${mascHtml("dans")}${links}</div>${hStand(s, u.per)}</div>${hVerder(s)}</div>`;
     if (q.type === "keuze") { const kn = H.querySelectorAll(".h-opties .optie"); kn[u.goed].classList.add("goed"); Q.spelers.forEach(p => { const a = u.per[p.id]; if (a && a.keuze >= 0) kn[a.keuze].querySelector(".wie").innerHTML += miniHtml(p); }); const r = $("h-rol"); if (r) setTimeout(() => rol(r, q.opties[u.goed]), 600); }
