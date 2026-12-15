@@ -283,8 +283,8 @@ const tekenEind = () => {
   const z = $("env").querySelector(".zegel"); z.innerHTML = EMB(p.embleem); z.style.setProperty("--k", p.kleur);
   const bd = (e.badges || {})[ik] || []; $("e-badges").innerHTML = bd.map((b, n) => `<span class="badge" style="animation-delay:${1.2 + n * .25}s">${esc(b)}</span>`).join("");
   $("env").onclick = () => { if ($("env").classList.contains("open")) return; $("env").classList.add("open"); klank.goed(); tril(50); const k = p.kaart;
-    setTimeout(() => { $("brief").innerHTML = `<h3>${esc(k.aan)},</h3>${k.tekst.map(t => `<p>${esc(t)}</p>`).join("")}<p class="van">${esc(k.van)}</p>`; $("env").style.display = "none"; $("e-envtekst").style.display = "none"; $("brief").classList.add("aan"); confetti(120, .5, .5);
-      setTimeout(() => { $("cadeau").innerHTML = `<b>🎁</b><span>${esc(k.cadeau)}</span>`; $("cadeau").classList.add("aan"); $("cadeau").scrollIntoView({ behavior: "smooth", block: "end" }); klank.binnen(); }, 2600); }, 650); };
+    setTimeout(() => { $("brief").innerHTML = `<h3>${esc(k.aan)},</h3>${k.tekst.map(t => `<p>${esc(t)}</p>`).join("")}<p class="van">${esc(k.van)}</p>${k.ps ? `<p class="ps">🎁 ${esc(k.ps)}</p>` : ""}`; $("env").style.display = "none"; $("e-envtekst").style.display = "none"; $("brief").classList.add("aan"); confetti(120, .5, .5);
+    }, 650); };
 };
 
 /* ---------- minigames op de telefoon ---------- */
