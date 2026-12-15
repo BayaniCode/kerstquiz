@@ -274,6 +274,10 @@ const tekenUitslag = () => {
   bindVerder(); const r = $("b-rol"); if (r) setTimeout(() => rol(r, q.opties[u.goed]), 800);
   telOp($("s-punten"), (st.scores[ik] || 0) - (m.punten || 0), st.scores[ik] || 0, 600); const mijnI = st.i; setTimeout(() => { if (st && st.fase === "uitslag" && st.i === mijnI) $("blad").classList.add("aan"); }, 700);
 };
+const BADGES = [["🏆", "Je hebt de meeste punten van iedereen."], ["🇯🇵", "Je had de meeste vragen goed in de ronde over Japan en Korea."], ["🎮", "Je haalde de meeste punten in de drie spelletjes."], ["⚡", "Je gaf het snelste goede antwoord van de avond."], ["🔥", "Je had de langste reeks goede antwoorden achter elkaar."], ["🎯", "Je had de meeste vragen goed."], ["🎢", "Je klom het meest in de stand sinds de eerste vraag."], ["🦄", "Je koos het vaakst een antwoord dat niemand anders koos."], ["🐑", "Je koos het vaakst hetzelfde als de rest."], ["⏳", "Je antwoordde het vaakst in de laatste drie seconden."], ["🐢", "Je nam gemiddeld de meeste tijd voor je antwoord."], ["😴", "Je was het vaakst te laat met antwoorden."],
+  ["🌺", "Voor Dokter Halaman, bij wie elke plant het doet."], ["🚴", "De trui voor de beste klimmer in de Tour. Voor onze Chef de Tour."], ["⏰", "Voor Ate, die er vanavond gewoon op tijd was."], ["🐟", "Voor de Bangus, die zich overal thuis voelt."], ["☕", "Voor de Murmel, die pas wakker is na haar koffie."]];
+const badgeUitleg = b => { if (b.startsWith("💛")) return "Je had de meeste vragen over " + b.replace(/^💛 Kent /, "").replace(/ het best$/, "") + " goed."; const r = BADGES.find(x => b.startsWith(x[0])); return r ? r[1] : ""; };
+$("binfo").onclick = () => $("binfo").classList.remove("aan");
 const tekenEind = () => {
   $("blad").classList.remove("aan"); toonScherm("eind"); klank.eind(); const rij = rangorde(st.scores), plek = rij.findIndex(r => r.p.id === ik), e = st.eind, p = mij();
   $("e-medaille").textContent = ["🏆", "🥈", "🥉"][plek] || "🎁"; $("e-rang").textContent = ["Winnaar van de kerstquiz", "Tweede plek, net niet", "Derde plek, op het podium", "Vierde plek, wel gezellig", "Laatste, maar met stijl"][plek] || "Goed gespeeld";
@@ -281,7 +285,8 @@ const tekenEind = () => {
   telOp($("e-totaal"), 0, st.scores[ik] || 0, 1400); if (plek === 0) [0, 500, 1000, 1500].forEach((w, n) => setTimeout(() => confetti(80, .2 + (n % 3) * .3, .3), w)); else confetti(60);
   $("env").classList.remove("open"); $("env").style.display = ""; $("e-envtekst").style.display = ""; $("brief").classList.remove("aan"); $("cadeau").classList.remove("aan");
   const z = $("env").querySelector(".zegel"); z.innerHTML = EMB(p.embleem); z.style.setProperty("--k", p.kleur);
-  const bd = (e.badges || {})[ik] || []; $("e-badges").innerHTML = bd.map((b, n) => `<span class="badge" style="animation-delay:${1.2 + n * .25}s">${esc(b)}</span>`).join("");
+  const bd = (e.badges || {})[ik] || []; $("e-badges").innerHTML = bd.map((b, n) => `<button class="badge" data-n="${n}" style="animation-delay:${1.2 + n * .25}s,${2.2 + n * .5}s">${esc(b)}<i>i</i></button>`).join("") + (bd.length ? '<div class="badgetip">Tik op een badge voor uitleg</div>' : "");
+  $("e-badges").querySelectorAll(".badge").forEach(k => k.onclick = () => { const b = bd[+k.dataset.n], sp = b.indexOf(" "); klank.tik(); tril(20); $("binfo").innerHTML = `<div class="bkaart"><div class="bicoon">${esc(b.slice(0, sp))}</div><h3>${esc(b.slice(sp + 1))}</h3>${badgeUitleg(b) ? `<p>${esc(badgeUitleg(b))}</p>` : ""}<span>Tik om te sluiten</span></div>`; $("binfo").classList.add("aan"); });
   $("env").onclick = () => { if ($("env").classList.contains("open")) return; $("env").classList.add("open"); klank.goed(); tril(50); const k = p.kaart;
     setTimeout(() => { $("brief").innerHTML = `<h3>${esc(k.aan)},</h3>${k.tekst.map(t => `<p>${esc(t)}</p>`).join("")}<p class="van">${esc(k.van)}</p>${k.ps && k.ps.length ? `<div class="ps">${[].concat(k.ps).map((r, n) => `<span class="${n === 0 ? "eerst" : ""}">${n === 0 ? "🎁 " : ""}${esc(r)}</span>`).join("")}</div>` : ""}`; $("env").style.display = "none"; $("e-envtekst").style.display = "none"; $("brief").classList.add("aan"); confetti(120, .5, .5);
     }, 650); };
