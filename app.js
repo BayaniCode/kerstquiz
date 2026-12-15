@@ -304,11 +304,11 @@ const startSpel = (q, i) => {
     timers.push(setInterval(maak, 300)); timers.push(setInterval(() => { if (over() < st.duur / 2) maak(); }, 420));
   } else if (q.spel === "grill") {
     const rooster = document.createElement("div"); rooster.className = "grill"; veld.appendChild(rooster); const slots = [];
-    const PERFECT = 850, nieuw = s => { s.t0 = performance.now() + 200 + Math.random() * 700; s.gaar = 1000 + Math.random() * 1900; s.weg = false; };
-    for (let n = 0; n < 9; n++) { const el = document.createElement("button"); el.className = "slot"; el.innerHTML = "<span>🥩</span>"; const s = { el }; nieuw(s); slots.push(s); rooster.appendChild(el);
-      el.onpointerdown = e => { e.preventDefault(); if (klaar || s.weg || performance.now() < s.t0) return; const d = performance.now() - s.t0, [x, y] = plek(e); if (d < s.gaar) punt(-4, x, y, "Te vroeg"); else if (d < s.gaar + PERFECT) punt(10, x, y, "Perfect"); else punt(-5, x, y, "Verbrand"); s.weg = true; el.className = "slot leeg"; setTimeout(() => nieuw(s), 250); }; }
+    const PERFECT = 1150, nieuw = s => { s.t0 = performance.now() + 250 + Math.random() * 900; s.gaar = 1300 + Math.random() * 1900; s.weg = false; };
+    for (let n = 0; n < 6; n++) { const el = document.createElement("button"); el.className = "slot"; el.innerHTML = "<span>🥩</span>"; const s = { el }; nieuw(s); slots.push(s); rooster.appendChild(el);
+      el.onpointerdown = e => { e.preventDefault(); if (klaar || s.weg || performance.now() < s.t0) return; const d = performance.now() - s.t0, [x, y] = plek(e); if (d < s.gaar) punt(-3, x, y, "Te vroeg"); else if (d < s.gaar + PERFECT) punt(10, x, y, "Perfect"); else punt(-4, x, y, "Verbrand"); s.weg = true; el.className = "slot leeg"; setTimeout(() => nieuw(s), 250); }; }
     timers.push(setInterval(() => { const nu = performance.now(); slots.forEach(s => { if (s.weg) return; const d = nu - s.t0; if (d < 0) { s.el.className = "slot leeg"; return; }
-      if (d > s.gaar + PERFECT + 900) { const r = s.el.getBoundingClientRect(), v = veld.getBoundingClientRect(); punt(-5, r.left - v.left + 20, r.top - v.top, "Verbrand"); s.weg = true; s.el.className = "slot leeg"; setTimeout(() => nieuw(s), 250); return; }
+      if (d > s.gaar + PERFECT + 1300) { const r = s.el.getBoundingClientRect(), v = veld.getBoundingClientRect(); punt(-4, r.left - v.left + 20, r.top - v.top, "Verbrand"); s.weg = true; s.el.className = "slot leeg"; setTimeout(() => nieuw(s), 250); return; }
       s.el.className = "slot " + (d < s.gaar ? "rauw" : d < s.gaar + PERFECT ? "goed" : "zwart"); s.el.style.setProperty("--g", Math.min(1, d / s.gaar)); }); }, 50));
   } else {
     let worpen = 0, som = 0, bezig = false; const el = document.createElement("div"); el.className = "hoedveld"; el.innerHTML = `<div class="lat"></div><div class="hoed" id="g-hoed">🎓</div><div class="kracht"><i id="g-kracht"></i></div><button class="knop" id="g-gooi">Gooi (1 van 3)</button>`; veld.appendChild(el);
@@ -393,7 +393,7 @@ const tekenHost = s => {
 
 /* ---------- start ---------- */
 const ALLEEN = new URLSearchParams(location.search).get("alleen");
-const begin = () => { document.title = Q.titel; if (ALLEEN) Q.vragen = Q.vragen.filter(t => t.type === ALLEEN); if (HOST) { document.querySelectorAll(".scherm").forEach(s => s.classList.remove("aan")); $("host").classList.add("aan"); beginHost(); } else beginSpeler(); };
+const begin = () => { document.title = Q.titel; if (ALLEEN) Q.vragen = Q.vragen.filter(t => t.type === ALLEEN || t.spel === ALLEEN); if (HOST) { document.querySelectorAll(".scherm").forEach(s => s.classList.remove("aan")); $("host").classList.add("aan"); beginHost(); } else beginSpeler(); };
 if (!window.isSecureContext || !crypto.subtle) $("code-tekst").textContent = "Deze pagina werkt alleen via een beveiligde link (https).";
 const oudeCode = bewaar.get("kq-code"); if (oudeCode && oudeCode.length === LEN && /^\d+$/.test(oudeCode)) probeer(oudeCode);
 })();
