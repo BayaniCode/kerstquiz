@@ -89,7 +89,12 @@ h1,h2,h3,p{margin:0}
 .examen p.pers.ik{background:var(--k);color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.18);transform-origin:left}
 .examen p.pers.ik{animation:regel .6s both,ikpop .6s both;animation-delay:inherit}
 @keyframes ikpop{from{transform:scale(.9)}to{transform:scale(1.03)}}
-#intro{overflow-y:auto;justify-content:flex-start;padding-top:2vh}
+#intro{overflow-y:auto;justify-content:flex-start;padding-top:1vh;gap:10px}
+#intro .examen{padding:16px 16px 14px;background-size:100% 26px}
+#intro .examen h2{font-size:1.15rem;margin-bottom:6px;padding-right:86px}
+#intro .examen p{font-size:.92rem;line-height:26px}
+#intro .examen p.pers{line-height:1.3;margin:0;padding:5px 8px;font-size:.88rem}
+#intro .stempel{font-size:.68rem;padding:4px 7px;right:10px;top:10px}
 .h-intro .examen{max-height:82vh;overflow:hidden}
 .h-intro .examen p{line-height:1.35;margin:.6vh 0}
 .h-intro .examen p.pers{font-size:clamp(1.05rem,2vw,1.7rem);padding:.6vh 1vw}
@@ -284,10 +289,10 @@ body.host .h-kop h1{display:flex;align-items:center;gap:12px}
 .h-lobby .wachtzin{font-size:clamp(1rem,1.8vw,1.5rem);color:var(--goud2);font-weight:700;margin-bottom:16px;min-height:1.4em}
 .pers-grid{display:grid;gap:4px}
 .h-intro .examen .pers-grid{display:grid;grid-template-columns:1fr 1fr;gap:.8vh 1.4vw;margin:1.2vh 0}
-.h-intro .examen{max-height:none;padding:3.4vh 3vw}
-.h-intro .examen h2{font-size:clamp(1.6rem,3.4vw,2.8rem);margin-bottom:1.6vh}
-.h-intro .examen p{font-size:clamp(1rem,1.9vw,1.6rem);line-height:1.3;margin:.5vh 0}
-.h-intro .examen p.pers{font-size:clamp(.95rem,1.55vw,1.3rem);margin:0}
+.h-intro .examen{max-height:none;padding:2.4vh 2.6vw;max-width:1040px}
+.h-intro .examen h2{font-size:clamp(1.3rem,2.6vw,2.1rem);margin-bottom:1vh}
+.h-intro .examen p{font-size:clamp(.9rem,1.5vw,1.25rem);line-height:1.3;margin:.4vh 0}
+.h-intro .examen p.pers{font-size:clamp(.85rem,1.3vw,1.1rem);margin:0}
 .examen p.pers .mini{width:1.9em;height:1.9em}
 .h-weetje .masc{width:12vh;height:14vh}
 .h-opties .optie::after{right:22px;top:-16px;transform:scale(1.4)}
@@ -351,10 +356,10 @@ body.host .decor{display:block}
 @keyframes omhoog{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-46px)}}
 .gklaar{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
 .gklaar .gwacht{position:static;font-size:70px}.gklaar b{font-size:3.4rem;color:var(--goud);line-height:1}.gklaar span{color:var(--zacht);font-weight:600}
-.gi{appearance:none;border:0;background:none;position:absolute;left:100%;font-size:54px;line-height:1;padding:6px;animation:band linear forwards;touch-action:manipulation}
+.gi{appearance:none;border:0;background:none;position:absolute;left:100%;font-size:42px;line-height:1;padding:6px;animation:band linear forwards;touch-action:manipulation}
 @keyframes band{to{transform:translateX(calc(-100vw - 120px))}}
-.grill{position:absolute;inset:54px 14px 14px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);gap:12px;background:repeating-linear-gradient(90deg,#2b2b2b 0 10px,#3b3b3b 10px 20px);border-radius:18px;padding:12px;border:4px solid #555}
-.slot{appearance:none;border:0;border-radius:16px;background:rgba(0,0,0,.25);display:grid;place-items:center;font-size:54px;transition:filter .2s;touch-action:manipulation}
+.grill{position:absolute;inset:54px 14px 14px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:9px;background:repeating-linear-gradient(90deg,#2b2b2b 0 10px,#3b3b3b 10px 20px);border-radius:18px;padding:12px;border:4px solid #555}
+.slot{appearance:none;border:0;border-radius:16px;background:rgba(0,0,0,.25);display:grid;place-items:center;font-size:44px;transition:filter .2s;touch-action:manipulation}
 .slot.leeg span{visibility:hidden}
 .slot.rauw span{filter:saturate(1.4) brightness(calc(1.25 - var(--g,0) * .25))}
 .slot.goed{background:rgba(255,190,90,.28);box-shadow:0 0 0 3px var(--goud),0 0 22px rgba(255,180,60,.7)}
@@ -453,10 +458,11 @@ body.host .decor{display:block}
 
 <div class="blad" id="blad"></div>
 
-<script src="peerjs.min.js"></script>
-<script src="qrcode.js"></script>
-<script src="emblemen.js"></script>
-<script src="inhoud.enc.js"></script>
-<script src="app.js"></script>
+<script>window.KQV="1215162018"</script>
+<script src="peerjs.min.js?v=1215162018"></script>
+<script src="qrcode.js?v=1215162018"></script>
+<script src="emblemen.js?v=1215162018"></script>
+<script src="inhoud.enc.js?v=1215162018"></script>
+<script src="app.js?v=1215162018"></script>
 </body>
 </html>
