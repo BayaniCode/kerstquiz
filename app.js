@@ -106,7 +106,7 @@ class Spel {
   staat() { const s = this.s, t = this.t(), toonUit = (s.fase === "uitslag" || s.fase === "eind") && t && t.type !== "kaart";
     return { t: "staat", nu: Date.now(), fase: s.fase, i: s.i, startOp: s.startOp, duur: duurVan(t), online: this.online, scores: s.scores, binnen: Object.keys(s.antw[s.i] || {}),
       uitslag: toonUit ? { goed: t.goed, per: s.antw[s.i] || {}, stem: s.stem[s.i] || null } : null,
-      eind: s.fase === "eind" ? { goedN: s.goedN, beste: s.beste, snelst: s.snelst, badges: this.badges() } : null }; }
+      eind: s.fase === "eind" ? { tot: s.i, goedN: s.goedN, beste: s.beste, snelst: s.snelst, badges: this.badges() } : null }; }
   meld() { if (this.sleutel) bewaar.set(this.sleutel, JSON.stringify(this.s)); this.zend(this.staat()); }
   kijk() { const nu = Date.now(), on = this.Q.spelers.map(p => p.id).filter(id => nu - (this.gezienOp[id] || 0) < 9000); if (on.join() !== this.online.join()) { this.online = on; return true; } return false; }
   gezien(sp) { if (!sp) return; this.gezienOp[sp] = Date.now(); if (this.kijk()) this.meld(); }
@@ -141,6 +141,7 @@ class Spel {
       P.forEach(p => { if (!a[p.id]) a[p.id] = { score: 0 }; const sc = a[p.id].score; a[p.id].punten = sc > 0 && max > 0 ? Math.round(200 + 600 * sc / max) : 0; s.scores[p.id] += a[p.id].punten; s.spel[p.id] += a[p.id].punten; }); }
     s.fase = "uitslag"; this.meld(); }
   volgende() { const s = this.s; if (s.fase === "uitleg") return this.plan(6000, true); if (s.fase !== "uitslag" && s.fase !== "kaart") return; if (s.i + 1 < this.Q.vragen.length) { s.i++; this.plan(3500); } else { s.fase = "eind"; this.meld(); } }
+  stop() { const s = this.s; if (s.fase === "lobby" || s.fase === "eind") return; clearTimeout(this.timer); if (s.fase === "vraag") this.sluit(); s.fase = "eind"; this.meld(); }   // spelleider stopt eerder: lopende vraag telt nog mee, dan podium en kaarten
   opnieuw() { clearTimeout(this.timer); const s = this.s; Object.assign(s, { fase: "lobby", i: -1, startOp: 0, antw: {}, stem: {}, snelst: {} }); this.Q.spelers.forEach(p => { for (const k of ["scores", "reeks", "beste", "goedN", "spel"]) s[k][p.id] = 0; }); this.meld(); }
   badges() {
     const s = this.s, P = this.Q.spelers, V = this.Q.vragen, ids = P.map(p => p.id), uit = {}, stat = {}, D = 20000;
@@ -286,7 +287,7 @@ $("binfo").onclick = () => $("binfo").classList.remove("aan");
 const tekenEind = () => {
   $("blad").classList.remove("aan"); toonScherm("eind"); klank.eind(); const rij = rangorde(st.scores), plek = rij.findIndex(r => r.p.id === ik), e = st.eind, p = mij();
   $("e-medaille").textContent = ["🏆", "🥈", "🥉"][plek] || "🎁"; $("e-rang").textContent = ["Winnaar van de kerstquiz", "Tweede plek, net niet", "Derde plek, op het podium", "Vierde plek, wel gezellig", "Laatste, maar met stijl"][plek] || "Goed gespeeld";
-  const meetel = Q.vragen.filter(q => q.type === "keuze" && (spelLos || !isOver(q, ik))).length; $("e-goed").textContent = (e.goedN[ik] || 0) + "/" + meetel; $("e-reeks").textContent = e.beste[ik] || 0; $("e-snel").textContent = e.snelst[ik] == null ? "geen" : (e.snelst[ik] / 1000).toFixed(1).replace(".", ",") + " s";
+  const meetel = Q.vragen.filter((q, n) => q.type === "keuze" && (e.tot == null || n <= e.tot) && (spelLos || !isOver(q, ik))).length; $("e-goed").textContent = (e.goedN[ik] || 0) + "/" + meetel; $("e-reeks").textContent = e.beste[ik] || 0; $("e-snel").textContent = e.snelst[ik] == null ? "geen" : (e.snelst[ik] / 1000).toFixed(1).replace(".", ",") + " s";
   telOp($("e-totaal"), 0, st.scores[ik] || 0, 1400); if (plek === 0) [0, 500, 1000, 1500].forEach((w, n) => setTimeout(() => confetti(80, .2 + (n % 3) * .3, .3), w)); else confetti(60);
   $("env").classList.remove("open"); $("env").style.display = ""; $("e-envtekst").style.display = ""; $("brief").classList.remove("aan"); $("cadeau").classList.remove("aan");
   const z = $("env").querySelector(".zegel"); z.innerHTML = EMB(p.embleem); z.style.setProperty("--k", p.kleur);
@@ -361,7 +362,11 @@ const beginHost = () => {
       c.on("close", () => { if (conns.get(c.sp) === c) conns.delete(c.sp); }); });
     p.on("disconnected", () => { try { p.reconnect(); } catch (e) {} });
     p.on("error", e => { if (["unavailable-id", "network", "server-error", "socket-error"].includes(e.type)) { try { p.destroy(); } catch (x) {} setTimeout(open, 2500); } }); };
-  open(); tekenHost(spel.staat());
+  open();
+  const sb = document.createElement("button"); sb.id = "h-stop"; sb.tabIndex = -1; sb.textContent = "■"; sb.title = "Quiz stoppen (Esc)"; document.body.appendChild(sb); let stopT = 0;
+  const stopKlik = () => { sb.blur(); if (sb.style.display === "none") return; if (sb.classList.contains("zeker")) { clearTimeout(stopT); sb.classList.remove("zeker"); sb.textContent = "■"; spel.stop(); return; } sb.classList.add("zeker"); sb.textContent = "Stoppen? Tik nog een keer"; stopT = setTimeout(() => { sb.classList.remove("zeker"); sb.textContent = "■"; }, 4000); };
+  sb.onclick = stopKlik; addEventListener("keydown", e => { if (e.key === "Escape") stopKlik(); });
+  tekenHost(spel.staat());
   addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); const b = document.querySelector("#host .knop:not([disabled]):not(.stil)"); if (b) b.click(); } });
 };
 const spelersUrl = () => location.origin + location.pathname + "?v=" + (window.KQV || "0") + (ALLEEN ? "&alleen=" + encodeURIComponent(ALLEEN) : "");
@@ -370,6 +375,7 @@ const hKop = s => `<div class="h-kop"><h1>⭐ ${esc(Q.titel)}</h1>${s.i < 0 || s
 const hStand = (s, per) => `<div class="h-stand">${rangorde(s.scores).map(r => `<div>${bolHtml(r.p)}${esc(nm(r.p))}<span class="sc">${r.sc}</span><span class="plus">${per[r.p.id] && per[r.p.id].punten ? "+" + per[r.p.id].punten : ""}</span></div>`).join("")}</div>`;
 const hVerder = s => `<div class="h-knoppen"><button class="knop" id="h-verder">${s.i + 1 < Q.vragen.length ? "Verder" : "Naar het podium"}</button><span class="klein">of druk op de spatiebalk</span></div>`;
 const tekenHost = s => {
+  { const sb = $("h-stop"); if (sb) sb.style.display = s.fase === "lobby" || s.fase === "eind" ? "none" : ""; }
   const sleutel = s.fase + ":" + s.i, nieuw = sleutel !== hSleutel, H = $("host"); hSleutel = sleutel;
   if (s.fase === "lobby") { const on = s.online, alle = on.length === Q.spelers.length; if (!nieuw && on.join() === hOnline) return; if (on.length > hOnline.split(",").filter(Boolean).length) klank.binnen(); hOnline = on.join();
     H.innerHTML = `${hKop({ i: -1 })}<div class="h-lobby"><div class="qr">${qrSvg(spelersUrl())}</div><div><h2>Pak je telefoon en scan de code</h2><div class="url">${esc(spelersUrl())}</div><div class="h-spelers">${Q.spelers.map(p => chipHtml(p, on.includes(p.id))).join("")}</div><div class="wachtzin">${esc(wachtZin(on))}</div>
